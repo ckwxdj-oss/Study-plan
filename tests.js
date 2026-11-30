@@ -757,6 +757,12 @@ test('[순서 5] 새 계획: 「처음부터」로 id가 바뀌어도 순서 유
   eq(np2.subjects[0].after, undefined, 'Pre를 빼면 바로 시작');
 });
 
+test('[자동 백업] 28일 지난 백업만 골라서 지움', function () {
+  var names = ['2026-11-01.json', '2026-11-02.json', '2026-11-03.json', '2026-11-30.json', '2026-12-01.json', 'README.md', 'memo.json'];
+  eq(L.backupsToDelete(names, '2026-12-01', 28), ['2026-11-01.json', '2026-11-02.json'], '11/3까지는 남김 (12/1 기준 28일)');
+  eq(L.backupsToDelete(['2026-12-01.json'], '2026-12-01', 28), [], '오늘 것은 안 지움');
+});
+
 test('(추가) 마감 취소하면 다시 체크·재계산 가능', function () {
   var p = makePlan([subj('kor', 40, 2)]);
   L.closeDay(p, D1, D1);
