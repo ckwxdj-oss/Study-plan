@@ -2076,7 +2076,7 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
   function ghReady() { var c = ghCfg(); return !!(c.token && c.owner && c.repo); }
   function ghErr(st) {
     return ({ 401: '열쇠(토큰)가 틀렸거나 기한이 지났어요', 403: '열쇠에 이 저장소 쓰기 권한이 없어요 (Contents: Read and write 확인)',
-      404: '저장소를 찾을 수 없어요 (사용자·저장소 이름, 또는 열쇠의 저장소 선택 확인)', 409: '저장소가 비어 있어요 (README를 하나 만들어 주세요)',
+      404: '저장소를 찾을 수 없어요 (사용자·저장소 이름, 또는 열쇠의 저장소 선택 확인)', 409: '다른 백업과 겹쳤어요 (저장소가 비어 있다면 README를 하나 만들어 주세요)',
       422: '깃허브가 요청을 거절했어요 (저장소가 비어 있는지 확인)' })[st] || ('깃허브 오류 (' + st + ')');
   }
   function ghApi(path, o) {
@@ -2102,40 +2102,71 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
     });
     return !any && !Object.keys((d0.study && d0.study.days) || {}).length && !(d0.study && d0.study.running);
   }
-  var ghBusy = false;
+  function strHash(str) { var h = 5381; for (var i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return h + ':' + str.length; }
+  function hhmm(dt) { return L.pad(dt.getHours()) + ':' + L.pad(dt.getMinutes()); }
+  var ghBusy = false, ghPending = null;
   function ghBackup(reason, loud) {
-    if (!ghReady() || ghBusy) return Promise.resolve(false);
+    if (!ghReady()) return Promise.resolve(false);
+    if (ghBusy) {   // 이미 백업 중이면 건너뛰지 않고, 끝난 뒤 한 번 더
+      ghPending = { reason: reason, loud: loud || !!(ghPending && ghPending.loud) };
+      return Promise.resolve('queued');
+    }
     var raw = localStorage.getItem(KEY); if (!raw) return Promise.resolve(false);
     if (realDataEmpty()) { if (loud) toast('아직 기록이 없어서 백업은 건너뛰었어요'); return Promise.resolve('empty'); }
     ghBusy = true;
-    var day = realToday(), name = day + '.json';
-    var payload = '{"app":"study-plan-check","version":1,"exportedAt":"' + new Date().toISOString() + '","data":' + raw + '}';
-    return ghApi('/contents/backups', { allow404: true }).then(function (list) {
-      list = Array.isArray(list) ? list : [];
-      var same = list.filter(function (f) { return f.name === name; })[0];
-      return ghApi('/contents/backups/' + name, { method: 'PUT', body: { message: '자동 백업 ' + day + ' (' + reason + ')', content: b64(payload), sha: same ? same.sha : undefined } })
-        .then(function () {
-          var del = L.backupsToDelete(list.map(function (f) { return f.name; }), day, KEEP_DAYS);
-          return del.reduce(function (pr, n) {
-            var f = list.filter(function (x) { return x.name === n; })[0];
-            return pr.then(function () { return ghApi('/contents/backups/' + n, { method: 'DELETE', body: { message: '4주 지난 백업 삭제 ' + n, sha: f.sha } }); });
-          }, Promise.resolve()).then(function () { return del.length; });
+    var now = new Date(), day = realToday(), name = day + '.json', path = '/contents/backups/' + name;
+    var payload = '{"app":"study-plan-check","version":1,"exportedAt":"' + now.toISOString() + '","data":' + raw + '}';
+    var message = '자동 백업 ' + day + ' ' + hhmm(now) + ' (' + reason + ')';
+    var put = function (sha) { return ghApi(path, { method: 'PUT', body: { message: message, content: b64(payload), sha: sha } }); };
+    var list = [];
+    // 목록은 캐시 없이 (?t=) 새로 받음
+    return ghApi('/contents/backups?t=' + Date.now(), { allow404: true }).then(function (l) {
+      list = Array.isArray(l) ? l : [];
+      var c = ghCfg(), same = list.filter(function (f) { return f.name === name; })[0];
+      var listSha = same ? same.sha : undefined, mine = c.lastName === name ? c.lastSha : undefined;
+      // 깃허브 목록이 잠깐 예전 번호(sha)를 줄 때가 있어서: 내가 마지막에 올린 번호 → 목록 번호 → 파일 정보를 새로 받아 다시 시도
+      return put(mine || listSha).catch(function (e) {
+        if (e.status !== 409 && e.status !== 422) throw e;
+        var alt = mine && listSha && mine !== listSha ? put(listSha) : Promise.reject(e);
+        return alt.catch(function () {
+          return ghApi(path + '?t=' + Date.now(), { allow404: true }).then(function (meta) { return put(meta ? meta.sha : undefined); });
         });
+      });
+    }).then(function (res) {
+      var c = ghCfg(); c.lastName = name; c.lastSha = res && res.content && res.content.sha; ghSet(c);
+      var del = L.backupsToDelete(list.map(function (f) { return f.name; }), day, KEEP_DAYS);
+      return del.reduce(function (pr, n) {
+        var f = list.filter(function (x) { return x.name === n; })[0];
+        return pr.then(function () { return ghApi('/contents/backups/' + n, { method: 'DELETE', body: { message: '4주 지난 백업 삭제 ' + n, sha: f.sha } }); });
+      }, Promise.resolve()).then(function () { return del.length; });
     }).then(function (deleted) {
-      var c = ghCfg(); c.last = new Date().toISOString(); c.lastDay = day; c.err = null; ghSet(c);
+      var c = ghCfg(); c.last = now.toISOString(); c.lastDay = day; c.lastWhy = reason; c.lastHash = strHash(raw); c.err = null; ghSet(c);
       localStorage.setItem(BKEY, day);
-      if (loud) toast('☁️ 깃허브에 백업했어요' + (deleted ? ' · 4주 지난 백업 ' + deleted + '개 정리' : ''));
+      if (loud) toast('☁️ 깃허브에 백업했어요 (' + hhmm(now) + ')' + (deleted ? ' · 4주 지난 백업 ' + deleted + '개 정리' : ''));
       return true;
     }).catch(function (e) {
       var c = ghCfg(); c.err = e.message; c.errAt = new Date().toISOString(); ghSet(c);
-      if (loud) toast('⚠️ 깃허브 백업 실패: ' + e.message);
+      if (loud) toast('⚠️ 깃허브 백업 실패: ' + e.message + ' · 다음에 앱으로 돌아오면 다시 시도해요');
       return false;
-    }).then(function (ok) { ghBusy = false; if (ui.tab === 'settings' && !ui.modal) render(); return ok; });
+    }).then(function (ok) {
+      ghBusy = false;
+      if (ui.tab === 'settings' && !ui.modal) render();
+      if (ghPending) { var pn = ghPending; ghPending = null; ghBackup(pn.reason, pn.loud); }
+      return ok;
+    });
   }
-  function ghAuto(reason) {   // 실제 모드에서만 조용히
+  // 자동 백업 (실제 모드에서만)
+  //  · '하루 첫 실행': 오늘 아직 안 했거나, 지난번에 실패했으면
+  //  · '오늘 마감': 항상 (알림으로 결과를 보여줌)
+  //  · '앱 나갈 때': 마지막 백업 뒤로 기록이 바뀌었으면
+  //  · '다시 시도': 지난번 실패했으면
+  function ghAuto(reason) {
     if (testMode || !ghReady()) return;
-    if (reason === '하루 첫 실행' && ghCfg().lastDay === realToday()) return;
-    ghBackup(reason, false);
+    var c = ghCfg();
+    if (reason === '하루 첫 실행' && c.lastDay === realToday() && !c.err) return;
+    if (reason === '다시 시도' && !c.err) return;
+    if (reason === '앱 나갈 때' && c.lastHash === strHash(localStorage.getItem(KEY) || '')) return;
+    ghBackup(reason, reason === '오늘 마감');
   }
   var ghFiles = null;
   function ghListModal() {
@@ -2161,7 +2192,7 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
   function ghHTML() {
     var c = ghCfg();
     var h = '<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:12px"><b>☁️ 깃허브 자동 백업 (비공개 저장소)</b>' +
-      '<p class="hint" style="margin:4px 0 10px">하루 한 번 앱을 열 때와 「오늘 마감」 때 실제 기록을 <b>backups/날짜.json</b>으로 올려요. 28일 지난 백업은 자동으로 지워서 항상 4주치만 남아요.</p>';
+      '<p class="hint" style="margin:4px 0 10px">하루 한 번 앱을 열 때, 「오늘 마감」 때, 기록을 바꾸고 앱을 나갈 때 실제 기록을 <b>backups/날짜.json</b>으로 올려요 (같은 날은 덮어써요). 28일 지난 백업은 자동으로 지워서 항상 4주치만 남아요.</p>';
     if (!ghReady()) {
       var guess = /\.github\.io$/.test(location.hostname) ? location.hostname.split('.')[0] : '';
       h += '<div class="grid2"><label class="field"><span>깃허브 사용자 이름</span><input id="ghOwner" value="' + esc(c.owner || guess) + '" autocapitalize="off" spellcheck="false"></label>' +
@@ -2172,7 +2203,7 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
     } else {
       var last = c.last ? new Date(c.last) : null;
       h += '<div class="notice' + (c.err ? ' warn' : '') + '">' + (c.err ? '⚠️ 마지막 시도 실패: ' + esc(c.err) + '<br>'
-        : '') + '✅ 연결됨: <b>' + esc(c.owner) + '/' + esc(c.repo) + '</b>' + (last ? ' · 마지막 백업 ' + korDate(L.localDate(+last)) + ' ' + L.pad(last.getHours()) + ':' + L.pad(last.getMinutes()) : ' · 아직 백업 없음') + '</div>' +
+        : '') + '✅ 연결됨: <b>' + esc(c.owner) + '/' + esc(c.repo) + '</b>' + (last ? ' · 마지막 백업 ' + korDate(L.localDate(+last)) + ' ' + L.pad(last.getHours()) + ':' + L.pad(last.getMinutes()) + (c.lastWhy ? ' (' + esc(c.lastWhy) + ')' : '') : ' · 아직 백업 없음') + '</div>' +
         '<div class="btnrow" style="justify-content:flex-start"><button class="btn pri" data-act="ghnow">☁️ 지금 백업</button>' +
         '<button class="btn" data-act="ghlist">⬇️ 깃허브에서 불러오기</button>' +
         '<button class="btn red" data-act="ghoff">연결 끊기</button></div>' +
@@ -2338,7 +2369,7 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
       }
       case 'close':
         L.closeDay(p, d, t); save(); toast('마감했어요!');
-        if (!testMode && ghReady()) ghAuto('마감');
+        if (!testMode && ghReady()) ghAuto('오늘 마감');
         else if (sundayOn() && L.weekday(d) === 0 && lastBackup() !== t) { ui.modal = backupModal; window.scrollTo(0, 0); }
         break;
       case 'togglerev': {
@@ -2645,7 +2676,8 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
   }
   setInterval(function () { if (!document.hidden) markSeen(); }, 30000);
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden) { markSeen(); if (data.study.running) showTimerNote(); } else checkLongTimer();
+    if (document.hidden) { markSeen(); if (data.study.running) showTimerNote(); ghAuto('앱 나갈 때'); }
+    else { checkLongTimer(); ghAuto('다시 시도'); }
   });
   function checkDateChange() { if (ui.lastToday !== today()) { runAutoClose(); ui.viewDate = null; render(); } }
   document.addEventListener('visibilitychange', function () { if (!document.hidden) checkDateChange(); });
