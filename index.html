@@ -569,8 +569,25 @@ var StudyLogic = (function () {
   var FIVE_DAYS = [14, 28, 42, 56];                // 수학 5단계 복습 2차~5차 (완료한 날 기준)
   // 5단계 방식에서 진도 줄에서 빼는 일차: "2차 복습", "취집공 3차 복습", "취집공 4차 복습" 등
   function isFiveSkip(row) { var m = (row.method || '').trim(); return !/^강의/.test(m) && /차\s*복습$/.test(m); }
-  function isLectureRow(row) { return /^강의\s*듣고/.test((row.method || '').trim()); }
+  // 5단계 복습을 만드는 「강의 일차」: "강의 듣고 1차 복습"(수학 본편), "강의 듣기"/"강의 수강"(Pre)
+  function isLectureRow(row) { var m = (row.method || '').trim(); return /^강의\s*듣고/.test(m) || /^강의(\s*(듣기|수강))?$/.test(m); }
   function spacedOf(s) { return (s.spaced || []).map(Number).filter(function (n) { return n > 0; }); }
+
+  /* ---------- 📍 진도 맞추기 ----------
+     plan.carryLog = [{ sid, date:'YYYY-MM-DD', from, to }]  // 그날 from~to 번째 묶음(강·일차·Day)을 끝냄
+     번호는 화면에 보이는 번호예요: 번호형·간격 복습형은 강/Day 번호, 진도표형은 CSV의 「일차」 번호 */
+  function unitNo(s, u) { return s.type === 'table' ? ((u.row && u.row.day) || u.index + 1) : u.index + 1; }
+  function progressLog(plan, subById) {
+    var out = [];
+    (plan.carryLog || []).slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function (e) {
+      var x = subById[e.sid]; if (!x) return;
+      x.units.forEach(function (u) {
+        var n = unitNo(x.s, u);
+        if (n >= e.from && n <= e.to) u.items.forEach(function (it) { out.push({ id: it.id, date: e.date }); });
+      });
+    });
+    return out;
+  }
 
   /* ---------- 하루 분량 ---------- */
   // 쉬는 날: 날짜로 지정(restDays) 또는 매주 요일로 지정(restWeekdays, 0=일 ~ 6=토)
@@ -675,6 +692,8 @@ var StudyLogic = (function () {
     var fullDone = {}, ideal = {}, totalUnits = {};
     subs.forEach(function (x) { fullDone[x.s.id] = 0; totalUnits[x.s.id] = x.units.filter(function (u) { return !u.skip; }).length; });
     Object.keys(plan.carry || {}).forEach(function (k) { if (plan.carry[k]) markDone(k, null); });
+    // 📍 진도 맞추기 (carryLog): 그 날짜에 끝낸 것으로 쳐서 복습 날짜도 그 날짜 기준
+    progressLog(plan, subById).forEach(function (c) { markDone(c.id, c.date); });
     subs.forEach(function (x) { ideal[x.s.id] = fullDone[x.s.id]; });   // 계획 시작 때 이미 끝낸 만큼에서 출발
     subs.forEach(function (x) { if (remain[x.s.id] === 0) finish[x.s.id] = 'before'; });
     var seen = new Set();
@@ -1168,7 +1187,7 @@ var StudyLogic = (function () {
     pad: pad, parseDate: parseDate, fmtDate: fmtDate, addDays: addDays, weekday: weekday, diffDays: diffDays,
     itemId: itemId, unitsOf: unitsOf, parseCSV: parseCSV, itemsFor: itemsFor, rowsFromCSV: rowsFromCSV, quotaFor: quotaFor, periodFor: periodFor, isRestDay: isRestDay, isPaused: isPaused, switchPlan: switchPlan, doesDay: doesDay, nextDoDay: nextDoDay, pull: pull, unpull: unpull, pickItems: pickItems,
     simulate: simulate, autoClose: autoClose, closeDay: closeDay, reopenDay: reopenDay, setCheck: setCheck,
-    dayOf: dayOf, progress: progress, backupsToDelete: backupsToDelete, localDate: localDate, splitByDay: splitByDay, startTimer: startTimer, toolElapsed: toolElapsed, toolStart: toolStart, toolPause: toolPause, toolResume: toolResume, toolFinish: toolFinish, studyStop: studyStop, prevRecord: prevRecord, stopTimer: stopTimer, studySeconds: studySeconds, reviewInfo: reviewInfo, groupReviews: groupReviews, revMinutes: revMinutes, reviewMinutes: reviewMinutes, isFiveSkip: isFiveSkip, forecast: forecast, stats: stats, newPlanFrom: newPlanFrom
+    dayOf: dayOf, progress: progress, unitNo: unitNo, backupsToDelete: backupsToDelete, localDate: localDate, splitByDay: splitByDay, startTimer: startTimer, toolElapsed: toolElapsed, toolStart: toolStart, toolPause: toolPause, toolResume: toolResume, toolFinish: toolFinish, studyStop: studyStop, prevRecord: prevRecord, stopTimer: stopTimer, studySeconds: studySeconds, reviewInfo: reviewInfo, groupReviews: groupReviews, revMinutes: revMinutes, reviewMinutes: reviewMinutes, isFiveSkip: isFiveSkip, forecast: forecast, stats: stats, newPlanFrom: newPlanFrom
   };
 })();
 if (typeof module !== 'undefined') module.exports = StudyLogic;
@@ -1215,7 +1234,7 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
     applyWeeklySetup(p);
     applyReviewSetup(p);
     applyWordSetup(p);
-    return { version: 1, activePlanId: p.id, plans: [p], setupA: true, setupB: true, setupC: true };
+    return { version: 1, activePlanId: p.id, plans: [p], setupA: true, setupB: true, setupC: true, setupD: true };
   }
   // 요일별 과목 기본 설정 (A단계): 이름으로 과목을 찾아 하는 요일을 넣고, 없는 과목은 새로 추가
   function WK(str) { return [0, 1, 2, 3, 4, 5, 6].map(function (i) { return str.indexOf('일월화수목금토'[i]) >= 0; }); }
@@ -1311,6 +1330,12 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
     if (!data.setupA) { applyWeeklySetup(plan()); data.setupA = true; save(); }
     if (!data.setupB) { applyReviewSetup(plan()); data.setupB = true; save(); }
     if (!data.setupC) { applyWordSetup(plan()); data.setupC = true; save(); }
+    if (!data.setupD) {   // Pre 개념때려잡기도 본편처럼 5단계 복습 (2026-12-01 사용자 결정)
+      data.plans.forEach(function (p0) { p0.subjects.forEach(function (s0) {
+        if (s0.type === 'table' && (/math_pre_3weeks/.test(s0.src || '') || /math_pre_3weeks/.test(s0.book || '') || /^Pre/.test(s0.name))) s0.fiveStep = true;
+      }); });
+      data.setupD = true; save();
+    }
     ensureRows();
   }
   // 예전 버전 데이터 맞추기: '보관된 계획' → '일시정지된 계획'
@@ -2014,7 +2039,7 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
       <ul><li>복습은 과목 요일과 상관없이 <b>정확한 날짜</b>에 나오고, 쉬는 날에도 나와요.</li>
       <li>못 하면 다음 날 <b>⚠️ 밀린 복습(빨강)</b>으로 남아요. 다음 복습 날짜는 그대로예요.</li>
       <li>같은 날 「3일 뒤 복습」과 「훑어보기」가 같은 내용이면 한 줄로 합쳐져요.</li>
-      <li>수학 방식은 설정 → 수학 수정 → <b>복습 방식</b>: 5단계 복습(2차·취집공 복습 일차는 건너뜀, 95일차) / 시간표 방식(134일차 전부).</li>
+      <li>수학 방식은 설정 → 수학 수정 → <b>복습 방식</b>: 5단계 복습(2차·취집공 복습 일차는 건너뜀, 95일차) / 시간표 방식(134일차 전부). <b>Pre 개념때려잡기</b>도 5단계면 2차 복습 4일을 건너뛰고(17일차) 강의 일차마다 5단계 복습이 생겨요.</li>
       <li>복습 예상 시간은 설정 → <b>⏱ 복습 예상 시간</b>에서, 이번 주 복습 시간은 과목 「수정」에서 바꿔요.</li></ul>`],
     ['🗓 일요일에 할 것', `
       <ul><li><b>🗓 밀린 과목 → ⤴ 당겨오기</b>: 오늘 화면 위에 밀린 과목이 보이면, 그 과목의 다음 차례 진도를 오늘로 가져올 수 있어요. 끝내면 다음 차례는 그다음 진도부터. 잘못 눌렀으면 카드의 「당겨오기 취소」.</li>
@@ -2050,6 +2075,7 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
       <li><b>하는 날 하루 분량</b>, <b>기간·요일별 분량</b> (예: 12/27부터 주말 3강)</li>
       <li><b>⏭ 시작 조건</b>: 「○○이(가) 끝나면 시작」. 예: 수학을 「Pre 개념때려잡기가 끝나면 시작」으로 하면 Pre를 다 끝낸 다음 날부터 수학이 나와요.</li>
       <li><b>복습</b>: 간격(예: 3,7), 지난번 훑어보기, 일요일 이번 주 복습과 시간</li>
+      <li><b>📍 진도 맞추기</b> (과목 목록의 「📍 진도」): 이미 공부한 진도를 「11/25에 1~3강」처럼 날짜별로 넣으면 그다음 강부터 나오고, 복습 날짜도 그 날짜 기준으로 잡혀요. 새 계획을 짤 때 써요.</li>
       <li>진도표형: <b>복습 방식</b>(5단계/시간표), 못 한 항목을 다음 날 어떻게 보여줄지</li></ul>
       <div class="warn2">⚠️ 세부 할 일의 순서를 바꾸거나 지우면 지난 체크 기록과 맞지 않을 수 있어요. 뒤에 추가하는 건 괜찮아요.</div>`],
     ['💤 쉬는 날 · 🗂 계획 관리', `
@@ -2159,6 +2185,7 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
       if (rv.length) info += ' · 🔁 ' + rv.join(', ');
       if (s.after) { var pa = p.subjects.filter(function (y) { return y.id === s.after; })[0]; if (pa) info += ' · ⏭ 「' + pa.name + '」 끝나면 시작'; }
       h += '<div class="subrow"><div class="nm"><b>' + esc(s.name) + '</b><small>' + esc([s.book, info].filter(Boolean).join(' · ')) + '</small></div>' +
+        '<button class="btn" data-act="progfix" data-id="' + s.id + '">📍 진도</button>' +
         '<button class="btn" data-act="editsub" data-id="' + s.id + '">수정</button>' +
         '<button class="btn red" data-act="delsub" data-id="' + s.id + '">삭제</button></div>';
     });
@@ -2568,6 +2595,49 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
     return h + '</div>';
   }
 
+  /* ---------- 📍 진도 맞추기 ----------
+     「며칠에 어떤 과목을 몇~몇 강 했는지」를 넣으면 그 날짜에 끝낸 것으로 쳐요 (plan.carryLog).
+     복습 날짜도 그 날짜 기준. 이미 날짜가 지난 복습은 「밀린 복습」으로 나와요. */
+  var prog = null;
+  function unitWord(s) { return s.type === 'table' ? '일차' : s.type === 'spaced' ? 'Day' : (s.unitName || '강'); }
+  function openProg(sid) {
+    var p = plan(), s = p.subjects.filter(function (x) { return x.id === sid; })[0];
+    var rows = (p.carryLog || []).filter(function (e) { return e.sid === sid; }).map(function (e) { return { date: e.date, from: e.from, to: e.to }; });
+    prog = { sid: sid, rows: rows };
+    if (!rows.length) prog.rows.push({ date: L.addDays(today(), -1), from: 1, to: 1 });
+    ui.modal = progModal; render();
+  }
+  function progModal() {
+    var p = plan(), s = p.subjects.filter(function (x) { return x.id === prog.sid; })[0], w = unitWord(s);
+    var units = L.unitsOf(s), maxNo = units.length ? L.unitNo(s, units[units.length - 1]) : 0;
+    var t = today(), sim = L.simulate(p, t, t), x = sim.subs.filter(function (y) { return y.s.id === s.id; })[0];
+    var next = x && x.units.filter(function (u) { return !u.skip && u.items.some(function (it) { return !sim.done.has(it.id); }); })[0];
+    var lbl = function (n) { return w === 'Day' ? 'Day ' + n : n + w; };
+    var h = '<div class="modal"><div class="sec"><h2>📍 진도 맞추기 · ' + esc(s.name) + '</h2>' +
+      '<p class="hint" style="margin-top:0">이미 공부한 진도를 <b>날짜별로</b> 넣어요. 그 날짜에 끝낸 것으로 쳐서, 오늘 화면은 그다음 ' + w + '부터 나오고 <b>복습 날짜도 그 날짜 기준</b>으로 잡혀요. ' +
+      '이미 날짜가 지난 복습은 「⚠️ 밀린 복습」으로 나오니, 했던 복습이면 체크하면 돼요.' + (s.type === 'table' ? ' 번호는 진도표의 <b>일차 번호</b>예요.' : '') + '</p>' +
+      '<div class="notice">지금 진도: ' + (next ? '<b>' + esc(next.title) + '</b>부터' : '모두 끝냄') + ' (전체 ' + lbl(maxNo) + ')</div>';
+    prog.rows.forEach(function (r, i) {
+      h += '<div class="period"><div class="grid2"><label class="field"><span>공부한 날</span><input type="date" data-pgd="' + i + '" max="' + t + '" value="' + esc(r.date) + '"></label>' +
+        '<div class="field"><span>' + w + ' 범위</span><div style="display:flex;align-items:center;gap:8px">' +
+        '<input type="number" inputmode="numeric" min="1" max="' + maxNo + '" data-pgf="' + i + '" value="' + r.from + '" style="min-height:54px;border-radius:12px;border:1px solid var(--line);background:var(--card);padding:6px;width:90px;text-align:center"> ~ ' +
+        '<input type="number" inputmode="numeric" min="1" max="' + maxNo + '" data-pgt="' + i + '" value="' + r.to + '" style="min-height:54px;border-radius:12px;border:1px solid var(--line);background:var(--card);padding:6px;width:90px;text-align:center"> ' + esc(w === 'Day' ? '' : w) +
+        '</div></div></div><div class="btnrow" style="justify-content:flex-start;margin:0 0 8px"><button class="btn red" data-act="pgdel" data-i="' + i + '">이 줄 삭제</button></div></div>';
+    });
+    return h + '<button class="btn" data-act="pgadd">＋ 날짜 추가</button>' +
+      '<p class="hint">예: 11/25에 1~3' + esc(w) + ', 11/27에 4~5' + esc(w) + ' → 오늘은 6' + esc(w) + '부터, 1~3' + esc(w) + '의 3일 뒤 복습은 11/28</p>' +
+      '<p class="hint">💡 여러 날에 걸쳐 한 걸 <b>한 날짜로 몰아서</b> 넣으면 그 복습도 한 날에 몰려요. 실제로 한 날짜대로 나눠 넣는 게 좋아요. 언제 했는지 모르겠으면 아주 예전 날짜로 넣으면 복습이 모두 지난 것으로 나와요.</p>' +
+      '<div class="btnrow"><button class="bigbtn ghost" data-act="cancelsub">취소</button><button class="bigbtn" data-act="pgsave">저장</button></div></div></div>';
+  }
+  function readProg() {
+    prog.rows.forEach(function (r, i) {
+      var d = document.querySelector('[data-pgd="' + i + '"]'), f = document.querySelector('[data-pgf="' + i + '"]'), to = document.querySelector('[data-pgt="' + i + '"]');
+      if (d) r.date = d.value;
+      if (f) r.from = parseInt(f.value, 10) || 0;
+      if (to) r.to = parseInt(to.value, 10) || 0;
+    });
+  }
+
   /* ---------- 기간·요일별 분량 편집 (두 종류 과목 공용) ---------- */
   var WD = '일월화수목금토';
   function periodsEditor(s, unit) {
@@ -2646,7 +2716,8 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
     else {
       var base = (imported.fileName || 'CSV').replace(/\.csv$/i, '');
       draft = { id: uid(), type: 'table', name: ({ math_curriculum: '수학', math_pre_3weeks: 'Pre 개념때려잡기' })[base] || base, book: imported.fileName || '', src: imported.src || null,
-        rows: imported.rows, daily: 1, mode: 'A', _new: true, _errors: imported.errors };
+        rows: imported.rows, daily: 1, mode: 'A', _new: true, _errors: imported.errors,
+        fiveStep: base === 'math_curriculum' || base === 'math_pre_3weeks' };   // 수학 본편·Pre는 5단계 복습이 기본
     }
     ui.modal = tableModal; render();
   }
@@ -2853,6 +2924,29 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
         if (st < p.start && st < t && !confirm('시작일을 앞당기면 지난 날들이 「못 한 날」로 자동 마감돼요. 계속할까요?')) return;
         p.name = nm; p.start = st; p.end = en; save(); runAutoClose(); toast('저장했어요'); break;
       }
+      case 'progfix': openProg(b.getAttribute('data-id')); return;
+      case 'pgadd': {
+        readProg();
+        var lastR = prog.rows[prog.rows.length - 1];
+        prog.rows.push({ date: lastR ? lastR.date : L.addDays(t, -1), from: lastR ? lastR.to + 1 : 1, to: lastR ? lastR.to + 1 : 1 });
+        render(); return;
+      }
+      case 'pgdel': readProg(); prog.rows.splice(+b.getAttribute('data-i'), 1); render(); return;
+      case 'pgsave': {
+        readProg();
+        for (var pi = 0; pi < prog.rows.length; pi++) {
+          var rr = prog.rows[pi];
+          if (!rr.date) { toast((pi + 1) + '번째 줄의 날짜를 골라 주세요'); return; }
+          if (rr.date > t) { toast((pi + 1) + '번째 줄: 오늘 이후 날짜는 넣을 수 없어요'); return; }
+          if (!(rr.from >= 1) || !(rr.to >= rr.from)) { toast((pi + 1) + '번째 줄: 범위를 확인해 주세요 (앞 번호 ≤ 뒤 번호)'); return; }
+        }
+        var psid = prog.sid;
+        p.carryLog = (p.carryLog || []).filter(function (e) { return e.sid !== psid; })
+          .concat(prog.rows.map(function (r3) { return { sid: psid, date: r3.date, from: r3.from, to: r3.to }; }));
+        prog = null; ui.modal = null; save();
+        var nx = L.simulate(p, t, t).subs.filter(function (y) { return y.s.id === psid; })[0];
+        toast('📍 진도를 맞췄어요. 오늘 화면에서 확인해 보세요'); break;
+      }
       case 'addsub': openSubjectModal(null); return;
       case 'addspaced': openSpacedModal(); return;
       case 'editsub': if (findSub(b.getAttribute('data-id')).type === 'table') { openTableModal(findSub(b.getAttribute('data-id')), null); return; }
@@ -2992,7 +3086,7 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
           .catch(function (err) { toast('「' + fn + '」을 불러오지 못했어요. ' + err.message); });
         return;
       }
-      case 'cancelsub': ui.modal = null; draft = null; np = null; break;
+      case 'cancelsub': ui.modal = null; draft = null; np = null; prog = null; break;
       case 'savesub': {
         readDraft();
         if (!draft.name) { toast('과목 이름을 적어 주세요'); return; }

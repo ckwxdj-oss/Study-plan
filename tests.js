@@ -805,6 +805,39 @@ test('[도구 5] 같은 이름의 지난 기록 찾기', function () {
   eq(L.prevRecord(recs, '영어', null), null, '없음');
 });
 
+/* ===== 📍 진도 맞추기 · Pre 5단계 ===== */
+test('[진도 맞추기 1] 11/25에 1~3강, 11/27에 4~5강 → 오늘은 6강부터, 복습은 그 날짜 기준', function () {
+  var p = makePlan([korSub({ daily: 2 })], MON, '2026-02-28');
+  p.carryLog = [{ sid: 'kor', date: '2025-11-25', from: 1, to: 3 }, { sid: 'kor', date: '2025-11-27', from: 4, to: 5 }];
+  eq(unitsShown(p, MON, MON, 'kor'), [6, 7], '월: 6·7강');
+  var due = L.simulate(p, MON, MON).revDue;
+  eq([due['R|kor|0|3'], due['R|kor|2|7'], due['R|kor|3|3'], due['R|kor|4|7']], ['2025-11-28', '2025-12-02', '2025-11-30', '2025-12-04'], '복습 날짜');
+  var mon = L.dayOf(p, MON, MON);
+  eq([has(mon.overdue, 'R|kor|0|3'), has(mon.overdue, 'R|kor|3|3')], [true, true], '이미 지난 3일 복습은 첫날 밀린 복습');
+  eq(mon.reviews.filter(function (id) { return id[0] === 'S'; }), ['S|kor|2025-12-01|2025-11-27|3.4'], '지난번(11/27) 훑어보기 4·5강');
+  checkAll(p, MON, MON);
+  eq(L.dayOf(p, MON, MON).gap.kor, 0, '맞춘 진도는 만회 기준(원래 위치)에도 들어감 → 오늘 걸 다 하면 뒤처짐 0');
+});
+test('[진도 맞추기 2] 진도표형은 CSV 일차 번호, 5단계 복습도 그 날짜 기준', function () {
+  var p = fivePlan(true);
+  p.carryLog = [{ sid: 'math', date: '2025-11-20', from: 1, to: 2 }];
+  eq(unitsShown(p, MON, MON, 'math'), [3], '3일차부터');
+  eq(L.simulate(p, MON, MON).revDue['F|math|0|2'], '2025-12-04', '1일차 11/20 → 5단계 2차 12/4');
+});
+test('[Pre 5단계] math_pre_3weeks.csv를 본편처럼: 2차 복습 일차 건너뜀(17일차) + 강의 일차 5단계', function () {
+  var rows = L.rowsFromCSV(fs.readFileSync(path.join(__dirname, 'math_pre_3weeks.csv'), 'utf8')).rows;
+  var p = makePlan([{ id: 'pre', type: 'table', name: 'Pre', rows: rows, daily: 1, mode: 'A', fiveStep: true }], MON, '2026-06-30');
+  eq(L.progress(L.unitsOf(p.subjects[0]), new Set()).totalUnits, 17, '21 - 2차 복습 4일 = 17일차');
+  checkAll(p, MON, MON); L.closeDay(p, MON, MON);
+  var due = L.simulate(p, MON, MON).revDue;
+  eq([due['F|pre|0|2'], due['F|pre|0|3'], due['F|pre|0|4'], due['F|pre|0|5']], ['2025-12-15', '2025-12-29', '2026-01-12', '2026-01-26'], '1일차 12/1 → 2~5차');
+  eq(L.reviewInfo(L.simulate(p, MON, MON).subs, 'F|pre|0|2').title, '수학 중학수학특강 01강-04강 · 5단계 복습 2차');
+  for (var u = 1; u < 4; u++) L.unitsOf(p.subjects[0])[u].items.forEach(function (it) { p.carry[it.id] = true; });
+  eq(unitsShown(p, TUE, TUE, 'pre'), [6], '4일차 다음은 5일차(2차 복습)를 건너뛰고 6일차');
+  var q = makePlan([{ id: 'pre', type: 'table', name: 'Pre', rows: rows, daily: 1, mode: 'A', fiveStep: false }], MON, '2026-06-30');
+  eq(L.progress(L.unitsOf(q.subjects[0]), new Set()).totalUnits, 21, '시간표 방식은 21일차 그대로');
+});
+
 test('(추가) 마감 취소하면 다시 체크·재계산 가능', function () {
   var p = makePlan([subj('kor', 40, 2)]);
   L.closeDay(p, D1, D1);
