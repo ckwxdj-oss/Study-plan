@@ -1346,7 +1346,8 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
       '<button class="bigbtn" data-act="' + (on ? 'timerstop' : 'timerstart') + '">' + (on ? '⏸ 멈춤' : '▶ 시작') + '</button></div>' + toolHTML() + '</div>';
   }
   /* ---------- ⏲ 스톱워치 / ⏳ 타이머 ---------- */
-  var PRESETS = [['국어', 80], ['수학', 100], ['영어', 70], ['한국사', 30], ['탐구', 30]];
+  var PRESETS = [['국어', 80], ['수학', 100], ['영어', 70], ['한국사', 30], ['탐구', 30]];   // 모의고사 (수능 시간)
+  var TPRESETS = [10, 25, 30, 45, 50, 60, 90];                                            // 일반 타이머 (분)
   function toolText(tool) {   // 큰 숫자: 스톱워치는 지난 시간, 타이머는 남은 시간 (넘으면 +초과)
     var el = L.toolElapsed(tool, Date.now());
     if (tool.mode !== 'cd') return { txt: fmtHMS(el), over: false };
@@ -1354,7 +1355,7 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
     return rem >= 0 ? { txt: fmtHMS(rem), over: false } : { txt: '+' + fmtHMS(-rem), over: true };
   }
   function recLine(r) {
-    var lim = r.limit ? ' · 제한 ' + Math.round(r.limit / 60) + '분 (' + (r.sec <= r.limit ? fmtHM(r.limit - r.sec) + ' 남김' : fmtHM(r.sec - r.limit) + ' 초과') + ')' : '';
+    var lim = r.limit ? ' · 제한 ' + Math.round(r.limit / 60) + '분 (' + (Math.abs(r.sec - r.limit) < 60 ? '시간 딱 맞춤' : r.sec < r.limit ? fmtHM(r.limit - r.sec) + ' 남김' : fmtHM(r.sec - r.limit) + ' 초과') + ')' : '';
     var pv = L.prevRecord(data.study.records, r.name, r.id), cmp = '';
     if (pv) { var dlt = r.sec - pv.sec; cmp = ' · 지난번(' + (+pv.date.slice(5, 7)) + '/' + (+pv.date.slice(8)) + ') 대비 ' + (Math.abs(dlt) < 60 ? '비슷' : fmtHM(Math.abs(dlt)) + (dlt < 0 ? ' 단축 👍' : ' 더 걸림')); }
     return (r.mode === 'cd' ? '⏳ ' : '⏲ ') + '<b>' + esc(r.name) + '</b> ' + fmtHM(r.sec) + lim + cmp;
@@ -1370,16 +1371,19 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
         '<div class="tbtns" style="margin-top:10px">' + (tool.start ? '<button class="btn" data-act="toolpause">⏸ 일시정지</button>' : '<button class="btn pri" data-act="toolresume">▶ 계속</button>') +
         '<button class="btn pri" data-act="toolsave">⏹ 끝내고 저장</button><button class="btn red" data-act="tooldrop">저장 안 하고 끝내기</button></div>';
     } else if (ui.toolSetup) {
-      var cd = ui.toolSetup === 'cd';
-      h += '<div class="tname">' + (cd ? '⏳ 타이머 (남은 시간)' : '⏲ 스톱워치') + '</div>';
-      if (cd) h += '<div class="presets">' + PRESETS.map(function (pr) {
-        return '<button class="' + (ui.toolPick === pr[0] ? 'on' : '') + '" data-act="toolpreset" data-n="' + pr[0] + '" data-m="' + pr[1] + '">' + pr[0] + ' ' + pr[1] + '분</button>'; }).join('') + '</div>';
-      h += '<div class="tset"><input id="toolName" placeholder="' + (cd ? '예: 12월 모의고사 수학' : '예: 수학 문제풀이') + '" value="' + esc(ui.toolName || '') + '">' +
-        (cd ? '<input id="toolMin" type="number" inputmode="numeric" min="1" placeholder="분" value="' + (ui.toolMin || '') + '">' : '<span></span>') + '</div>' +
-        '<p class="hint" style="margin:6px 0 8px">이름을 같게 붙이면 지난 기록과 비교해 줘요. 시작하면 순공시간도 함께 재요' + (cd ? '. 시간이 끝나면 진동·소리·알림이 울려요 (앱이 열려 있을 때)' : '') + '.</p>' +
-        '<div class="tbtns"><button class="btn pri" data-act="toolgo">▶ 시작</button><button class="btn" data-act="toolcancel">취소</button></div>';
+      var mock = ui.toolSetup === 'cd';   // 'cd' = 모의고사 타이머, 'tm' = 일반 타이머
+      h += '<div class="tname">' + (mock ? '📝 모의고사 타이머' : '⏳ 타이머') + ' <span class="hint">(정한 시간부터 0까지 줄어들어요)</span></div>';
+      h += '<div class="presets">' + (mock
+        ? PRESETS.map(function (pr) { return '<button class="' + (ui.toolPick === pr[0] ? 'on' : '') + '" data-act="toolpreset" data-n="' + pr[0] + '" data-m="' + pr[1] + '">' + pr[0] + ' ' + pr[1] + '분</button>'; }).join('')
+        : TPRESETS.map(function (m) { return '<button class="' + (String(ui.toolMin) === String(m) ? 'on' : '') + '" data-act="toolpreset" data-n="" data-m="' + m + '">' + m + '분</button>'; }).join('')) + '</div>';
+      h += '<div class="tset"><input id="toolName" placeholder="' + (mock ? '예: 12월 모의고사 수학' : '예: 수학 문제풀이 (비워도 돼요)') + '" value="' + esc(ui.toolName || '') + '">' +
+        '<input id="toolMin" type="number" inputmode="numeric" min="1" placeholder="분" value="' + (ui.toolMin || '') + '"></div>' +
+        '<p class="hint" style="margin:6px 0 8px">시간을 고르거나 분을 직접 넣어요. 0이 되면 진동·소리·알림이 울리고, 넘긴 시간도 계속 재요 (앱이 열려 있을 때). 시작하면 순공시간도 함께 재요. 이름을 같게 붙이면 지난 기록과 비교해 줘요.</p>' +
+        '<div class="tbtns"><button class="btn pri" data-act="toolgo">▶ 시작</button>' +
+        (mock ? '' : '<button class="btn" data-act="toolgo" data-sw="1">⏲ 시간 없이 재기</button>') +
+        '<button class="btn" data-act="toolcancel">취소</button></div>';
     } else {
-      h += '<div class="tbtns"><button class="btn" data-act="toolsetup" data-m="sw">⏲ 스톱워치</button><button class="btn" data-act="toolsetup" data-m="cd">⏳ 모의고사 타이머</button></div>';
+      h += '<div class="tbtns"><button class="btn" data-act="toolsetup" data-m="tm">⏳ 타이머</button><button class="btn" data-act="toolsetup" data-m="cd">📝 모의고사 타이머</button></div>';
     }
     var recs = (data.study.records || []).filter(function (r) { return r.date === today(); });
     if (recs.length) h += '<ul class="recs">' + recs.map(function (r) { return '<li>' + recLine(r) + '</li>'; }).join('') + '</ul>';
@@ -1907,7 +1911,7 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
     if (!day.items.length && !day.rest) h += '<p class="hint">이 날은 할 일이 없어요.</p>';
     if (rec.memo) h += '<div class="memo">📝 ' + esc(rec.memo) + '</div>';
     var dRecs = (data.study.records || []).filter(function (r) { return r.date === day.date; });
-    if (dRecs.length) h += '<div class="dsub"><h4>⏲ 스톱워치·타이머 기록</h4><ul>' + dRecs.map(function (r) {
+    if (dRecs.length) h += '<div class="dsub"><h4>⏳ 타이머 기록</h4><ul>' + dRecs.map(function (r) {
       return '<li>' + recLine(r) + ' <button class="btn red" style="min-height:36px;padding:2px 10px;font-size:13px" data-act="recdel" data-id="' + r.id + '">✕</button></li>'; }).join('') + '</ul></div>';
     if (day.date <= t) {
       var ss = studySec(day.date), running = data.study.running && day.date === t;
@@ -2024,9 +2028,10 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
       <li>밤 12시를 넘기면 날짜별로 나눠서 기록해요.</li>
       <li>4시간 넘게 켜져 있으면 「깜빡했나요?」라고 물어봐요.</li>
       <li>잘못 잰 시간은 <b>달력 → 날짜 → 순공시간 고치기</b>.</li></ul>
-      <h4>⏲ 스톱워치 · ⏳ 모의고사 타이머</h4>
-      <ul><li>순공시간 칸 아래 버튼으로 열어요. <b>스톱워치</b>는 걸린 시간, <b>타이머</b>는 남은 시간을 보여줘요.</li>
-      <li>타이머 빠른 선택: 국어 80분 · 수학 100분 · 영어 70분 · 한국사 30분 · 탐구 30분 (직접 입력도 돼요).</li>
+      <h4>⏳ 타이머 · 📝 모의고사 타이머</h4>
+      <ul><li>순공시간 칸 아래 버튼으로 열어요. 정한 시간부터 <b>0까지 줄어드는</b> 타이머예요.</li>
+      <li><b>⏳ 타이머</b> 빠른 선택: 10·25·30·45·50·60·90분 (직접 입력도 돼요). 시간 없이 재고 싶으면 「⏲ 시간 없이 재기」(스톱워치).</li>
+      <li><b>📝 모의고사 타이머</b> 빠른 선택: 국어 80분 · 수학 100분 · 영어 70분 · 한국사 30분 · 탐구 30분.</li>
       <li>시간이 끝나면 <b>진동·소리·알림</b>이 울리고, 멈추지 않고 「+2:00」처럼 넘긴 시간을 계속 재요. 소리는 앱이 열려 있을 때만 나서, 도는 동안 화면이 꺼지지 않게 해 둬요.</li>
       <li><b>순공시간과 연동</b>: 시작하면 순공도 같이 켜지고, 일시정지·끝내면 (도구가 켠 경우) 순공도 멈춰요. 순공을 멈추면 도구도 일시정지돼요. 시간은 순공에 한 번만 들어가요.</li>
       <li><b>⏹ 끝내고 저장</b>: 이름과 시간이 기록돼요. <b>같은 이름</b>으로 저장하면 「지난번 대비 7분 단축 👍」처럼 비교해 줘요. 기록은 오늘 화면과 달력(날짜 누르기)에 보여요. 달력에서 ✕로 지울 수 있어요.</li></ul>`],
@@ -2747,14 +2752,22 @@ if (typeof module !== 'undefined') module.exports = StudyLogic;
         L.startTimer(data.study, Date.now()); save(); startNote(); toast('⏱ 공부 시작! 화면을 꺼도 시간은 계속 재져요'); break;
       case 'toolsetup': ui.toolSetup = b.getAttribute('data-m'); ui.toolPick = null; ui.toolName = ''; ui.toolMin = ''; break;
       case 'toolcancel': ui.toolSetup = null; break;
-      case 'toolpreset': ui.toolPick = b.getAttribute('data-n'); ui.toolName = b.getAttribute('data-n') + ' 모의고사'; ui.toolMin = b.getAttribute('data-m'); break;
+      case 'toolpreset': {
+        var curName = document.getElementById('toolName') ? document.getElementById('toolName').value : '';
+        var pn = b.getAttribute('data-n');
+        ui.toolPick = pn || null; ui.toolMin = b.getAttribute('data-m');
+        ui.toolName = pn ? pn + ' 모의고사' : curName;   // 일반 타이머는 적어 둔 이름을 그대로 둠
+        break;
+      }
       case 'toolgo': {
         var tn = document.getElementById('toolName').value, tm = document.getElementById('toolMin');
-        var cdm = ui.toolSetup === 'cd', mins2 = tm ? parseInt(tm.value, 10) : 0;
-        if (cdm && !(mins2 > 0)) { toast('몇 분짜리인지 넣어 주세요 (위 버튼으로 골라도 돼요)'); return; }
+        var noLimit = b.getAttribute('data-sw') === '1';
+        var cdm = !noLimit, mins2 = tm ? parseInt(tm.value, 10) : 0;
+        if (cdm && !(mins2 > 0)) { toast('몇 분짜리인지 골라 주세요 (위 버튼이나 분 칸)'); return; }
+        if (!tn.trim()) tn = noLimit ? '스톱워치' : (ui.toolSetup === 'cd' ? '모의고사' : mins2 + '분 타이머');
         try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch (e6) {}   // 알람 소리 준비 (버튼을 누를 때 허락받아 둠)
         var hadStudy = !!data.study.running;
-        L.toolStart(data.study, Date.now(), { mode: ui.toolSetup, name: tn, limit: mins2 * 60 });
+        L.toolStart(data.study, Date.now(), { mode: noLimit ? 'sw' : 'cd', name: tn, limit: mins2 * 60 });
         ui.toolSetup = null; save(); syncWake();
         if (!hadStudy) startNote(); else showTimerNote();
         toast((cdm ? '⏳ ' : '⏲ ') + data.study.tool.name + ' 시작!' + (hadStudy ? '' : ' 순공시간도 같이 재요')); break;
