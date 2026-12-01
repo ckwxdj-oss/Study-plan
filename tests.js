@@ -763,6 +763,48 @@ test('[자동 백업] 28일 지난 백업만 골라서 지움', function () {
   eq(L.backupsToDelete(['2026-12-01.json'], '2026-12-01', 28), [], '오늘 것은 안 지움');
 });
 
+/* ===== ⏲ 스톱워치 / ⏳ 타이머 ===== */
+test('[도구 1] 스톱워치를 켜면 순공도 켜지고, 끝내면 같이 멈춤 + 기록 저장', function () {
+  var st = { running: null, days: {} };
+  L.toolStart(st, at(2025, 12, 1, 9), { mode: 'sw', name: '수학 문제풀이' });
+  eq(!!st.running, true, '순공도 켜짐');
+  eq(L.toolElapsed(st.tool, at(2025, 12, 1, 9, 30)), 1800, '30분째');
+  var rec = L.toolFinish(st, at(2025, 12, 1, 10), null, true, '2025-12-01');
+  eq([st.running, st.tool, st.days['2025-12-01']], [null, null, 3600], '같이 멈추고 순공 1시간');
+  eq([rec.name, rec.sec, rec.mode], ['수학 문제풀이', 3600, 'sw'], '기록');
+});
+test('[도구 2] 순공을 먼저 켜 뒀으면, 도구를 끝내도 순공은 계속 + 시간은 한 번만', function () {
+  var st = { running: null, days: {} };
+  L.startTimer(st, at(2025, 12, 1, 9));
+  L.toolStart(st, at(2025, 12, 1, 10), { mode: 'cd', name: '국어', limit: 80 * 60 });
+  L.toolFinish(st, at(2025, 12, 1, 11, 20), null, true, '2025-12-01');
+  eq(!!st.running, true, '순공은 계속');
+  L.stopTimer(st, at(2025, 12, 1, 12));
+  eq(st.days['2025-12-01'], 3 * 3600, '9~12시 = 3시간 (겹친 시간을 두 번 세지 않음)');
+  eq(st.records[0].sec, 80 * 60, '국어 80분');
+});
+test('[도구 3] 일시정지 동안은 도구·순공 둘 다 멈춤, 계속하면 이어서', function () {
+  var st = { running: null, days: {} };
+  L.toolStart(st, at(2025, 12, 1, 9), { mode: 'sw' });
+  L.toolPause(st, at(2025, 12, 1, 9, 20), null);
+  eq(st.running, null, '순공도 멈춤');
+  L.toolResume(st, at(2025, 12, 1, 9, 50));                    // 30분 쉼
+  eq(L.toolElapsed(st.tool, at(2025, 12, 1, 10)), 30 * 60, '20분 + 10분 = 30분');
+  L.toolFinish(st, at(2025, 12, 1, 10), null, false);
+  eq([st.days['2025-12-01'], (st.records || []).length], [1800, 0], '순공 30분, 저장 안 함');
+});
+test('[도구 4] 순공을 멈추면 도구도 일시정지', function () {
+  var st = { running: null, days: {} };
+  L.toolStart(st, at(2025, 12, 1, 9), { mode: 'cd', name: '수학', limit: 100 * 60 });
+  L.studyStop(st, at(2025, 12, 1, 9, 40), null);
+  eq([st.running, st.tool.start, L.toolElapsed(st.tool, at(2025, 12, 1, 11))], [null, null, 2400], '도구는 40분에서 멈춤');
+});
+test('[도구 5] 같은 이름의 지난 기록 찾기', function () {
+  var recs = [{ id: 'a', name: '수학', end: 1, sec: 5800 }, { id: 'b', name: '국어', end: 2, sec: 4000 }, { id: 'c', name: '수학', end: 3, sec: 5600 }, { id: 'd', name: '수학', end: 4, sec: 5500 }];
+  eq(L.prevRecord(recs, '수학', 'd').id, 'c', '바로 전 수학');
+  eq(L.prevRecord(recs, '영어', null), null, '없음');
+});
+
 test('(추가) 마감 취소하면 다시 체크·재계산 가능', function () {
   var p = makePlan([subj('kor', 40, 2)]);
   L.closeDay(p, D1, D1);
